@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Change a booking</title>
+<style>
+:root { --ground:#eef2f0; --sheet:#fff; --ink:#16241d; --soft:#52625a; --line:#cfd9d3; --olive:#3f5e2b; --warn:#8f3f00; --warn-bg:#fdeedd; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--ground); color:var(--ink); font:1rem/1.5 "Segoe UI","SF Arabic",Tahoma,system-ui,sans-serif; }
+main { max-width:30rem; margin:0 auto; padding:1rem 1rem 3rem; }
+header { display:flex; justify-content:space-between; align-items:center; gap:1rem; margin-bottom:1.5rem; }
+h1 { font-size:1.25rem; line-height:1.25; margin:0; }
+h2 { font-size:1rem; margin:1.75rem 0 .5rem; }
+button { font:inherit; color:inherit; min-height:44px; border-radius:6px; border:1px solid var(--line); background:var(--sheet); padding:.5rem .9rem; cursor:pointer; }
+button:hover { border-color:var(--olive); }
+button:focus-visible { outline:3px solid var(--olive); outline-offset:2px; }
+button[aria-pressed=true] { background:var(--olive); border-color:var(--olive); color:#fff; }
+button.main { width:100%; background:var(--ink); border-color:var(--ink); color:#fff; font-weight:600; margin-top:1rem; }
+button.plain { width:100%; margin-top:.5rem; background:transparent; }
+button:disabled { opacity:.55; cursor:default; }
+.choices { display:flex; flex-wrap:wrap; gap:.5rem; }
+table { width:100%; border-collapse:collapse; background:var(--sheet); border-radius:6px; overflow:hidden; }
+th, td { text-align:start; padding:.7rem .8rem; border-top:1px solid var(--line); font-weight:400; }
+tr:first-child > * { border-top:0; }
+thead th { color:var(--soft); font-size:.875rem; }
+tbody th { color:var(--soft); }
+tr.lost td, tr.lost th { background:var(--warn-bg); color:var(--warn); font-weight:600; }
+tr.lost td:nth-child(2) { text-decoration:line-through; font-weight:400; }
+#message { min-height:1.5rem; margin:1rem 0 .75rem; }
+#message.warn { color:var(--warn); font-weight:600; }
+small { display:block; color:var(--soft); margin-top:2.5rem; }
+[hidden] { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1 data-t="title"></h1><button id="lang" lang="ar">العربية</button></header>
+  <h2 data-t="day"></h2><div class="choices" id="days"></div>
+  <h2 data-t="time"></h2><div class="choices" id="slots"></div>
+  <button class="main" id="check" data-t="check"></button>
+  <p id="message" role="status"></p>
+  <table id="compare"><thead><tr><td></td><th scope="col" data-t="now"></th><th scope="col" id="newHead" data-t="after"></th></tr></thead><tbody></tbody></table>
+  <button class="main" id="yes" hidden></button>
+  <button class="plain" id="no" data-t="keep" hidden></button>
+  <small data-t="note"></small>
+</main>
+<script>
+const T = {
+  en: { title:"Olive Yard, table for 2", day:"New day", time:"New time", check:"See what would change", now:"Your booking", after:"After the change",
+    dayRow:"Day", slot:"Time", area:"Seating", smoking:"Smoking", indoor:"Indoor", terrace:"Terrace", 0:"Non-smoking", 1:"Smoking",
+    keep:"Keep my booking as it is", yes:"Confirm the change", yesLost:"Accept the terrace and confirm", yesOther:"Accept the difference and confirm",
+    same:"Same seating as you booked.", lost:"No table like yours is free then. This is the closest one.", full:"No table is free then. Your booking is unchanged.",
+    children_not_allowed:"Children are not admitted at this time. Your booking is unchanged.", overtaken:"Someone just took that table. Your booking is unchanged.",
+    done:"Done. Your booking is updated.", kept:"Nothing was changed.", error:"The change could not be checked. Your booking is unchanged.", same_time:"Choose another day or time first.",
+    note:"Demo with an invented restaurant. Indoor tables on Friday 15 January are full on purpose." },
+  ar: { title:"أوليف يارد، طاولة لشخصين", day:"اليوم الجديد", time:"الوقت الجديد", check:"اعرض ما سيتغير", now:"حجزك الحالي", after:"بعد التغيير",
+    dayRow:"اليوم", slot:"الوقت", area:"الجلسة", smoking:"التدخين", indoor:"داخلية", terrace:"خارجية", 0:"لغير المدخنين", 1:"للمدخنين",
+    keep:"أبقِ حجزي كما هو", yes:"تأكيد التغيير", yesLost:"أقبل الجلسة الخارجية وأؤكد", yesOther:"أقبل الاختلاف وأؤكد",
+    same:"نفس الجلسة التي حجزتها.", lost:"لا توجد طاولة مثل طاولتك في هذا الوقت. هذه هي الأقرب.", full:"لا توجد طاولة متاحة في هذا الوقت. لم يتغير حجزك.",
+    children_not_allowed:"لا يُسمح بدخول الأطفال في هذا الوقت. لم يتغير حجزك.", overtaken:"حُجزت هذه الطاولة قبل لحظات. لم يتغير حجزك.",
+    done:"تم. عُدّل حجزك.", kept:"لم يتغير أي شيء.", error:"تعذر التحقق من التغيير. لم يتغير حجزك.", same_time:"اختر يوماً أو وقتاً آخر أولاً.",
+    note:"عرض تجريبي لمطعم غير حقيقي. الطاولات الداخلية يوم الجمعة 15 يناير محجوزة عمداً." }
+};
+const DAYS = ["2027-01-14","2027-01-15","2027-01-16","2027-01-17"], SLOTS = ["16:15","18:15","20:15","22:15"];
+const $ = id => document.getElementById(id);
+let lang = "en", booking, change, day = "2027-01-15", slot = "20:15", message = ["", false];
+
+const call = async (url, body) => {
+  const r = await fetch(url, body && { method:"POST", headers:{ "content-type":"application/json" }, body:JSON.stringify(body) });
+  const data = await r.json();
+  if (!r.ok) throw Error(data.error || "error");
+  return data;
+};
+const dayName = d => new Intl.DateTimeFormat(lang === "ar" ? "ar-SA-u-ca-gregory-nu-latn" : "en-GB", { weekday:"short", day:"numeric", month:"short", timeZone:"UTC" }).format(new Date(d));
+const say = (key, warn = false) => { message = [key, warn]; draw(); };
+
+function chips(box, values, chosen, label, pick) {
+  box.replaceChildren(...values.map(v => {
+    const b = document.createElement("button");
+    b.textContent = label(v); b.setAttribute("aria-pressed", v === chosen);
+    b.onclick = () => { pick(v); change = null; message = ["", false]; draw(); box.children[values.indexOf(v)].focus(); };
+    return b;
+  }));
+}
+function draw() {
+  const t = T[lang], open = change?.outcome === "proposed", lost = open ? change.differences : [];
+  document.documentElement.lang = lang; document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+  document.querySelectorAll("[data-t]").forEach(e => e.textContent = t[e.dataset.t]);
+  $("lang").textContent = lang === "ar" ? "English" : "العربية"; $("lang").lang = lang === "ar" ? "en" : "ar";
+  chips($("days"), DAYS, day, dayName, v => day = v);
+  chips($("slots"), SLOTS, slot, v => v, v => slot = v);
+  $("message").textContent = t[message[0]] || ""; $("message").className = message[1] ? "warn" : "";
+  $("newHead").hidden = !open;
+  if (booking) {
+    const next = c => lost.find(d => d.condition === c)?.to ?? booking[c];
+    const rows = [["dayRow", dayName(booking.day), open && dayName(change.day)], ["slot", booking.slot, open && change.slot],
+      ["area", t[booking.area], open && t[next("area")]], ["smoking", t[booking.smoking], open && t[next("smoking")]]];
+    $("compare").tBodies[0].replaceChildren(...rows.map(([name, now, after]) => {
+      const tr = document.createElement("tr"), th = document.createElement("th");
+      th.scope = "row"; th.textContent = t[name]; tr.append(th);
+      for (const v of open ? [now, after] : [now]) { const td = document.createElement("td"); td.textContent = v; tr.append(td); }
+      if (lost.some(d => d.condition === name)) tr.className = "lost";
+      return tr;
+    }));
+  }
+  $("yes").hidden = $("no").hidden = !open;
+  $("yes").textContent = !lost.length ? t.yes : lost.length === 1 && lost[0].to === "terrace" ? t.yesLost : t.yesOther;
+}
+$("lang").onclick = () => { lang = lang === "ar" ? "en" : "ar"; draw(); };
+$("no").onclick = () => { change = null; say("kept"); };
+$("check").onclick = async () => {
+  if (!booking || (day === booking.day && slot === booking.slot)) return say("same_time", true);
+  $("check").disabled = true;
+  try {
+    change = await call(`/bookings/${booking.id}/changes`, { day, slot });
+    if (change.outcome !== "proposed") say(change.outcome, true);
+    else change.differences.length ? say("lost", true) : say("same");
+  } catch { change = null; say("error", true); }
+  $("check").disabled = false;
+};
+$("yes").onclick = async () => {
+  $("yes").disabled = true;
+  try {
+    booking = await call(`/changes/${change.id}/confirm`, { accept: change.differences.map(d => d.condition) });
+    change = null; say("done");
+  } catch (e) { change = null; say(T.en[e.message] ? e.message : "error", true); }
+  $("yes").disabled = false;
+};
+(async () => {
+  draw();
+  const saved = sessionStorage.booking;
+  try { if (saved) booking = await call(`/bookings/${saved}`); } catch { /* the demo database was reset */ }
+  for (const d of booking ? [] : DAYS) try { booking = await call("/bookings", { day:d, slot:"20:15", party:2, area:"indoor" }); break; } catch { /* that evening is taken */ }
+  if (!booking) return say("full", true);
+  sessionStorage.booking = booking.id;
+  for (const party of [2, 4, 6]) await call("/bookings", { day:"2027-01-15", slot:"20:15", party, area:"indoor" }).catch(() => {});
+  draw();
+})();
+</script>
+</body>
+</html>
